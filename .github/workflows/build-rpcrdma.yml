@@ -1,0 +1,53 @@
+name: Build rpcrdma
+on: workflow_dispatch
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      IMAGE: swr.cn-north-4.myhuaweicloud.com/rpcrdma-ci/openeuler@sha256:8686a019fedfbf99836a2c2b964411482ba1d49e963c7c705e5eb4bdf6ff5de1
+      KVERS: 5.10.0-279.0.0.182.oe2203sp4.aarch64
+      mlnx_version: 5.8-1.1.2.1
+      sys_type: openeuler
+      ARCH: arm64
+    steps:
+      - name: Fetch GitCode source
+        run: |
+          git clone --depth 1 --branch personal_26.1.0.SPC2 https://gitcode.com/eNasClient/RDMA_enhance.git source
+          git -C source rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
+      - name: Pull compiler image
+        env:
+          SWR_USERNAME: ${{ secrets.SWR_USERNAME }}
+          SWR_PASSWORD: ${{ secrets.SWR_PASSWORD }}
+        run: |
+          if [[ -n "$SWR_USERNAME" ]]; then
+            printf '%s' "$SWR_PASSWORD" | docker login swr.cn-north-4.myhuaweicloud.com -u "$SWR_USERNAME" --password-stdin
+          fi
+          docker pull "$IMAGE"
+      - name: Compile and verify both modules
+        run: |
+          mkdir dist
+          docker run --rm --network none -i -v "$PWD/source/src:/source:ro" -v "$PWD/dist:/out" \
+            -e KVERS -e mlnx_version -e sys_type -e ARCH "$IMAGE" bash -seu <<'BUILD'
+          mkdir /work
+          cd /work
+          cp -a /source/. .
+          sed -i 's/\r$//' "mlnx/$sys_type/${KVERS%.aarch64}/$mlnx_version/Module.aarch64.symvers"
+          make -j"$(nproc)" build
+          make install
+          cd build
+          target="$sys_type/$KVERS"
+          for module in "./$target/rpcrdma.ko" "./$target/mlnx/$mlnx_version/rpcrdma.ko"; do
+            version=$(modinfo -F vermagic "$module")
+            test "${version%% *}" = "$KVERS"
+          done
+          tar -czf "/out/rpcrdma-$KVERS.tar.gz" "$target/rpcrdma.ko" "$target/mlnx/$mlnx_version/rpcrdma.ko"
+          BUILD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpcrdma-arm64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
