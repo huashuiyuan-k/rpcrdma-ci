@@ -34,7 +34,6 @@ jobs:
           mkdir /work
           cd /work
           cp -a /source/. .
-          sed -i 's/\r$//' "mlnx/$sys_type/${KVERS%.aarch64}/$mlnx_version/Module.aarch64.symvers"
           make -j"$(nproc)" build
           make install
           cd build
