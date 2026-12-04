@@ -1,0 +1,55 @@
+name: Package rpcrdma
+on:
+  workflow_call:
+    inputs:
+      run_id: {required: true, type: string}
+      source_sha: {required: true, type: string}
+  workflow_dispatch:
+    inputs:
+      run_id: {description: Successful build run ID, required: true, type: string}
+      source_sha: {description: GitCode commit built by that run, required: true, type: string}
+permissions:
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          pattern: rpcrdma-*
+          path: inputs
+      - name: Assemble and verify release
+        shell: bash
+        env:
+          SHA: ${{ inputs.source_sha }}
+          BUILD_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$BUILD_ID" =~ ^[0-9]+$ ]]
+          mkdir -p staging/{aarch64,x86_64} rpcrdma_all dist
+          for cpu in aarch64 x86_64; do
+            count=0
+            for item in inputs/rpcrdma-*-"$cpu"; do
+              archives=("$item"/*.tar.gz)
+              [[ ${#archives[@]} == 1 ]]
+              tar --keep-old-files -xzf "${archives[0]}" -C "staging/$cpu"
+              ((count+=1))
+            done
+            expected=24
+            if [[ "$cpu" == aarch64 ]]; then expected=41; fi
+            [[ "$count" == "$expected" ]]
+            if [[ -d staging/$cpu/hce ]]; then mv "staging/$cpu/hce" "staging/$cpu/huawei"; fi
+            tar -czf "rpcrdma_all/rpcrdma_$cpu.tar.gz" -C staging "$cpu"
+            echo "$cpu: $count kernels, $(find "staging/$cpu" -name rpcrdma.ko | wc -l) modules" >> "$GITHUB_STEP_SUMMARY"
+          done
+          printf 'commitID %s\n' "$SHA" > rpcrdma_all/README
+          (cd rpcrdma_all && sha256sum README rpcrdma_aarch64.tar.gz rpcrdma_x86_64.tar.gz > verify_opensource && sha256sum -c verify_opensource)
+          tar -czf "dist/RpcRdma_Enhance_${BUILD_ID}.tar.gz" rpcrdma_all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RpcRdma_Enhance_${{ inputs.run_id }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
