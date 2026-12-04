@@ -157,3 +157,11 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  package:
+    needs: [source, build]
+    permissions:
+      actions: read
+    uses: ./.github/workflows/package-rpcrdma.yml
+    with:
+      run_id: ${{ format('{0}', github.run_id) }}
+      source_sha: ${{ needs.source.outputs.sha }}
