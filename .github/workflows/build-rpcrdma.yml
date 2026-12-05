@@ -1,4 +1,5 @@
 name: Build rpcrdma
+run-name: Build rpcrdma · ${{ inputs.gitcode_branch }}
 on:
   workflow_dispatch:
     inputs:
@@ -105,11 +106,13 @@ jobs:
       CPU: ${{ matrix.cpu }}
       sys_type: ${{ matrix.distro }}
       VERSIONS: ${{ matrix.mlnx }}
+      GITCODE_BRANCH: ${{ inputs.gitcode_branch }}
       SHA: ${{ needs.source.outputs.sha }}
     steps:
       - name: Fetch target source
         run: |
           set -eu
+          printf 'GitCode branch: %s\nGitCode commit: %s\n' "$GITCODE_BRANCH" "$SHA"
           test "$(uname -m)" = "$CPU"
           base=${KVERS%.$CPU}
           git init -q source
