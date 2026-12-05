@@ -28,7 +28,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$BUILD_ID" =~ ^[0-9]+$ ]]
-          mkdir -p staging/{aarch64,x86_64} rpcrdma_all dist
+          mkdir -p staging/{aarch64,x86_64} {release,debug}/rpcrdma_all dist
+          strip_tool=$(command -v llvm-strip || command -v llvm-strip-18)
           for cpu in aarch64 x86_64; do
             count=0
             for item in inputs/rpcrdma-*-"$cpu"; do
@@ -41,15 +42,40 @@ jobs:
             if [[ "$cpu" == aarch64 ]]; then expected=41; fi
             [[ "$count" == "$expected" ]]
             if [[ -d staging/$cpu/hce ]]; then mv "staging/$cpu/hce" "staging/$cpu/huawei"; fi
-            tar -czf "rpcrdma_all/rpcrdma_$cpu.tar.gz" -C staging "$cpu"
+            tar -czf "debug/rpcrdma_all/rpcrdma_$cpu.tar.gz" -C staging "$cpu"
+            while IFS= read -r -d '' module; do
+              if [[ -n "$(modinfo -F signer "$module")" ]]; then
+                echo "Refusing to invalidate module signature: $module" >&2
+                exit 1
+              fi
+              readelf -SW "$module" > sections.txt
+              grep -Eq '[[:space:]]\.(z?debug_info)[[:space:]]' sections.txt
+              modinfo -F vermagic "$module" > vermagic.before
+              "$strip_tool" --strip-debug "$module"
+              readelf -SW "$module" > sections.txt
+              if grep -Eq '[[:space:]]\.(rela?\.)?\.?z?debug' sections.txt; then exit 1; fi
+              modinfo -F vermagic "$module" > vermagic.after
+              cmp vermagic.before vermagic.after
+            done < <(find "staging/$cpu" -type f -name '*.ko' -print0)
+            tar -czf "release/rpcrdma_all/rpcrdma_$cpu.tar.gz" -C staging "$cpu"
             echo "$cpu: $count kernels, $(find "staging/$cpu" -name rpcrdma.ko | wc -l) modules" >> "$GITHUB_STEP_SUMMARY"
           done
-          printf 'commitID %s\n' "$SHA" > rpcrdma_all/README
-          (cd rpcrdma_all && sha256sum README rpcrdma_aarch64.tar.gz rpcrdma_x86_64.tar.gz > verify_opensource && sha256sum -c verify_opensource)
-          tar -czf "dist/RpcRdma_Enhance_${BUILD_ID}.tar.gz" rpcrdma_all
+          for variant in release debug; do
+            pkg="$variant/rpcrdma_all"
+            printf 'commitID %s\n' "$SHA" > "$pkg/README"
+            (cd "$pkg" && sha256sum README rpcrdma_aarch64.tar.gz rpcrdma_x86_64.tar.gz > verify_opensource && sha256sum -c verify_opensource)
+            suffix=""
+            if [[ "$variant" == debug ]]; then suffix=_debug; fi
+            tar -czf "dist/RpcRdma_Enhance_${BUILD_ID}${suffix}.tar.gz" -C "$variant" rpcrdma_all
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: RpcRdma_Enhance_${{ inputs.run_id }}
-          path: dist/*.tar.gz
+          path: dist/RpcRdma_Enhance_${{ inputs.run_id }}.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RpcRdma_Enhance_${{ inputs.run_id }}_debug
+          path: dist/RpcRdma_Enhance_${{ inputs.run_id }}_debug.tar.gz
           if-no-files-found: error
 
