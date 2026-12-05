@@ -1,5 +1,12 @@
 name: Build rpcrdma
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      gitcode_branch:
+        description: GitCode 源码分支
+        required: true
+        type: string
+        default: personal_26.1.0.SPC2
 permissions: {}
 jobs:
   source:
@@ -8,9 +15,15 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
     steps:
       - id: resolve
+        env:
+          BRANCH: ${{ inputs.gitcode_branch }}
         run: |
           set -euo pipefail
-          sha=$(git ls-remote --exit-code https://gitcode.com/eNasClient/RDMA_enhance.git refs/heads/personal_26.1.0.SPC2 | cut -f1)
+          ref="refs/heads/$BRANCH"
+          git check-ref-format "$ref"
+          sha=$(git ls-remote --heads --exit-code https://gitcode.com/eNasClient/RDMA_enhance.git "$ref" | awk -v ref="$ref" '$2 == ref {print $1}')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'GitCode branch: %s\nCommit: %s\n' "$BRANCH" "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
   build:
     needs: source
