@@ -66,16 +66,16 @@ jobs:
             (cd "$pkg" && sha256sum README rpcrdma_aarch64.tar.gz rpcrdma_x86_64.tar.gz > verify_opensource && sha256sum -c verify_opensource)
             suffix=""
             if [[ "$variant" == debug ]]; then suffix=_debug; fi
-            tar -czf "dist/RpcRdma_Enhance_${BUILD_ID}${suffix}.tar.gz" -C "$variant" rpcrdma_all
+            tar -czf "dist/RpcRdma_Enhance_${BUILD_ID}${suffix}.tgz" -C "$variant" rpcrdma_all
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: RpcRdma_Enhance_${{ inputs.run_id }}
-          path: dist/RpcRdma_Enhance_${{ inputs.run_id }}.tar.gz
+          archive: false
+          path: dist/RpcRdma_Enhance_${{ inputs.run_id }}.tgz
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: RpcRdma_Enhance_${{ inputs.run_id }}_debug
-          path: dist/RpcRdma_Enhance_${{ inputs.run_id }}_debug.tar.gz
+          archive: false
+          path: dist/RpcRdma_Enhance_${{ inputs.run_id }}_debug.tgz
           if-no-files-found: error
 
