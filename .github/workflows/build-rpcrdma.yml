@@ -129,6 +129,25 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           printf 'GitCode branch: %s\nCommit: %s\n' "$BRANCH" "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: SWR authentication and manifest preflight
+        env:
+          MATRIX: ${{ steps.select.outputs.matrix }}
+          USERNAME: ${{ secrets.SWR_USERNAME }}
+          PASSWORD: ${{ secrets.SWR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          registry=swr.cn-north-4.myhuaweicloud.com
+          read -r repo kernel cpu < <(jq -r '.include[0] | [.distro,.kernel,.cpu] | @tsv' <<< "$MATRIX")
+          if [[ "$repo" == ctyunos ]]; then repo=ctyun; fi
+          image="$registry/rpcrdma-ci/$repo:${kernel%.$cpu}-$cpu"
+          if ! printf '%s' "$PASSWORD" | docker login "$registry" -u "$USERNAME" --password-stdin; then
+            echo "::error title=SWR authentication failed::Check SWR_USERNAME and SWR_PASSWORD, including credential expiry."
+            exit 1
+          fi
+          if ! docker manifest inspect "$image" >/dev/null; then
+            echo "::error title=SWR manifest unavailable::Check tag and pull access for $image"
+            exit 1
+          fi
   build:
     needs: source
     strategy:
@@ -179,26 +198,37 @@ jobs:
           base=${KVERS%.$CPU}
           target="$sys_type/$KVERS"
           modules=()
+          build_module() {
+            local kind=$1 label=$2 module=$3
+            local context="$sys_type / $KVERS / $CPU / $label"
+            echo "::group::$context"
+            trap 'rc=$?; echo "::endgroup::"; echo "::error title=Module failed::$context — $phase (exit $rc)"; exit "$rc"' ERR
+            local phase=compile
+            if [[ "$kind" == mlnx ]]; then
+              test -f "mlnx/$sys_type/$base/$mlnx_version/Makefile"
+            fi
+            make -j"$(nproc)" "build-$kind"
+            phase=install
+            make "install-$kind"
+            phase=vermagic
+            local release expected
+            release=$(modinfo -F vermagic "./build/$module")
+            expected=$(cat "/lib/modules/$KVERS/build/include/config/kernel.release")
+            echo "$module: $release"
+            test "${release%% *}" = "$expected"
+            modules+=("$module")
+            trap - ERR
+            echo "::endgroup::"
+          }
           export mlnx_version=null
           if [[ -d "kernel/$sys_type/$base" ]]; then
-            make -j"$(nproc)" build-kernel
-            make install-kernel
-            modules+=("$target/rpcrdma.ko")
+            build_module kernel "kernel rpcrdma" "$target/rpcrdma.ko"
           fi
           for mlnx_version in $VERSIONS; do
-            test -f "mlnx/$sys_type/$base/$mlnx_version/Makefile"
-            make -j"$(nproc)" build-mlnx
-            make install-mlnx
-            modules+=("$target/mlnx/$mlnx_version/rpcrdma.ko")
+            build_module mlnx "MLNX $mlnx_version" "$target/mlnx/$mlnx_version/rpcrdma.ko"
           done
           test "${#modules[@]}" -gt 0
           cd build
-          for module in "${modules[@]}"; do
-            release=$(modinfo -F vermagic "./$module")
-            echo "$module: $release"
-            expected=$(cat "/lib/modules/$KVERS/build/include/config/kernel.release")
-            test "${release%% *}" = "$expected"
-          done
           tar -czf "/out/rpcrdma-$base-$CPU.tar.gz" "${modules[@]}"
           BUILD
       - uses: actions/upload-artifact@v7
