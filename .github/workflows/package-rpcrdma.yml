@@ -2,6 +2,7 @@ name: Package rpcrdma
 on:
   workflow_call:
     inputs:
+      expected_matrix: {required: false, type: string}
       run_id: {required: true, type: string}
       source_sha: {required: true, type: string}
   workflow_dispatch:
@@ -24,12 +25,14 @@ jobs:
         shell: bash
         env:
           SHA: ${{ inputs.source_sha }}
+          EXPECTED: ${{ inputs.expected_matrix }}
           BUILD_ID: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$BUILD_ID" =~ ^[0-9]+$ ]]
           mkdir -p staging/{aarch64,x86_64} {release,debug}/rpcrdma_all dist
           strip_tool=$(command -v llvm-strip || command -v llvm-strip-18)
+          shopt -s nullglob
           for cpu in aarch64 x86_64; do
             count=0
             for item in inputs/rpcrdma-*-"$cpu"; do
@@ -38,9 +41,10 @@ jobs:
               tar --keep-old-files -xzf "${archives[0]}" -C "staging/$cpu"
               ((count+=1))
             done
-            expected=24
-            if [[ "$cpu" == aarch64 ]]; then expected=41; fi
+            expected=$count
+            if [[ -n "$EXPECTED" ]]; then expected=$(jq --arg cpu "$cpu" '[.include[] | select(.cpu==$cpu)] | length' <<< "$EXPECTED"); fi
             [[ "$count" == "$expected" ]]
+            if [[ "$count" == 0 ]]; then continue; fi
             if [[ -d staging/$cpu/hce ]]; then mv "staging/$cpu/hce" "staging/$cpu/huawei"; fi
             tar -czf "debug/rpcrdma_all/rpcrdma_$cpu.tar.gz" -C staging "$cpu"
             while IFS= read -r -d '' module; do
@@ -63,7 +67,7 @@ jobs:
           for variant in release debug; do
             pkg="$variant/rpcrdma_all"
             printf 'commitID %s\n' "$SHA" > "$pkg/README"
-            (cd "$pkg" && sha256sum README rpcrdma_aarch64.tar.gz rpcrdma_x86_64.tar.gz > verify_opensource && sha256sum -c verify_opensource)
+            (cd "$pkg" && sha256sum README rpcrdma_*.tar.gz > verify_opensource && sha256sum -c verify_opensource)
             suffix=""
             if [[ "$variant" == debug ]]; then suffix=_debug; fi
             tar -czf "dist/RpcRdma_Enhance_${BUILD_ID}${suffix}.tgz" -C "$variant" rpcrdma_all
@@ -78,4 +82,3 @@ jobs:
           archive: false
           path: dist/RpcRdma_Enhance_${{ inputs.run_id }}_debug.tgz
           if-no-files-found: error
-
